@@ -1,0 +1,126 @@
+# Docker Compose — Multi-container orchestration
+# Run: DOCKER_BUILDKIT=1 docker compose up --build
+# Docs: https://docs.docker.com/compose/
+
+# Enable BuildKit for faster builds (set in environment or here)
+x-build-defaults: &build-defaults
+  cache_from:
+    - ${CACHE_REGISTRY:-}
+
+services:
+  # ─── Frontend ────────────────────────────────────
+  frontend:
+    build: 
+      context: ./frontend
+      <<: *build-defaults
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      - gateway
+    networks:
+      - app-network
+
+  # ─── API Gateway ─────────────────────────────────
+  gateway:
+    build: 
+      context: ./gateway
+      <<: *build-defaults
+    ports:
+      - "${GATEWAY_PORT:-8080}:8000"
+    environment:
+      - CUSTOMER_SERVICE_URL=http://customer-service:5000
+      - SERVICE_B_URL=http://service-b:5000
+    depends_on:
+      - customer-service
+      - service-b
+    networks:
+      - app-network
+
+  # ─── Customer Service ────────────────────────────
+  customer-service:
+    build: 
+      context: ./services/customer_service
+      <<: *build-defaults
+    ports:
+      - "${CUSTOMER_SERVICE_PORT:-5001}:5000"
+    env_file:
+      - .env
+    environment:
+      - DB_HOST=customer-db
+      - DB_PORT=3306
+      - DB_NAME=${CUSTOMER_DB_NAME:-customer_db}
+      - DB_USER=${CUSTOMER_DB_USER:-customer_user}
+      - DB_PASSWORD=${CUSTOMER_DB_PASSWORD:-customer_pass}
+    depends_on:
+      customer-db:
+        condition: service_healthy
+    networks:
+      - app-network
+
+  # ─── Customer Database (MySQL) ───────────────────
+  customer-db:
+    image: mysql:8.0
+    ports:
+      - "${CUSTOMER_DB_PORT:-3307}:3306"
+    environment:
+      MYSQL_DATABASE: ${CUSTOMER_DB_NAME:-customer_db}
+      MYSQL_USER: ${CUSTOMER_DB_USER:-customer_user}
+      MYSQL_PASSWORD: ${CUSTOMER_DB_PASSWORD:-customer_pass}
+      MYSQL_ROOT_PASSWORD: ${CUSTOMER_DB_ROOT_PASSWORD:-rootpassword}
+    volumes:
+      - customer-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "--silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - app-network
+
+  # ─── Service B ───────────────────────────────────
+  service-b:
+    build: 
+      context: ./services/service-b
+      <<: *build-defaults
+    ports:
+      - "${SERVICE_B_PORT:-5002}:5000"
+    env_file:
+      - .env
+    networks:
+      - app-network
+
+  # ─── Shared Infrastructure (uncomment as needed) ─
+  # db:
+  #   image: postgres:16-alpine    # or mysql:8, mongo:7, etc.
+  #   ports:
+  #     - "${DB_PORT:-5432}:5432"
+  #   environment:
+  #     POSTGRES_DB: ${DB_NAME:-mydb}
+  #     POSTGRES_USER: ${DB_USER:-admin}
+  #     POSTGRES_PASSWORD: ${DB_PASSWORD:-changeme}
+  #   volumes:
+  #     - db-data:/var/lib/postgresql/data
+  #   networks:
+  #     - app-network
+
+  # redis:
+  #   image: redis:7-alpine
+  #   ports:
+  #     - "6379:6379"
+  #   networks:
+  #     - app-network
+
+  # rabbitmq:
+  #   image: rabbitmq:3-management-alpine
+  #   ports:
+  #     - "5672:5672"
+  #     - "15672:15672"
+  #   networks:
+  #     - app-network
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  customer-db-data:
